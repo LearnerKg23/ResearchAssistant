@@ -53,14 +53,15 @@ async def _stream_openai(prompt: str, context: str) -> AsyncGenerator[str, None]
 
 async def _stream_gemini(prompt: str, context: str) -> AsyncGenerator[str, None]:
     client = genai.Client(api_key=settings.gemini_api_key)
-    config = types.GenerateContentConfig(system_instruction=SYSTEM_PROMPT)
-    async for chunk in client.aio.models.generate_content_stream(
-        model="gemini-2.0-flash",
-        contents=f"Context:\n{context}\n\nQuestion: {prompt}",
-        config=config,
-    ):
-        if chunk.text:
-            yield chunk.text
+    stream = await client.aio.interactions.create(
+        model="gemini-3.7-flash",
+        input=f"Context:\n{context}\n\nQuestion: {prompt}",
+        system_instruction=SYSTEM_PROMPT,
+        stream=True
+    )
+    async for event in stream:
+        if event.event_type == "step.delta" and event.delta.type == "text":
+            yield event.delta.text
 
 
 async def _stream_anthropic(prompt: str, context: str) -> AsyncGenerator[str, None]:
