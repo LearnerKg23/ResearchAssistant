@@ -197,7 +197,9 @@ export default function App() {
           <span className="pill">LangChain</span>
           <span className="pill">FAISS</span>
           <span className="pill">Hugging Face</span>
-          <span className="pill">Groq · Llama 3</span>
+          <span className="pill">
+            Groq · {health?.llm_model ? health.llm_model.split("/").pop() : "gpt-oss-120b"}
+          </span>
           {health && !health.groq_configured && (
             <p className="warn-text">Missing API key: GROQ_API_KEY</p>
           )}
@@ -213,7 +215,7 @@ export default function App() {
               <h2>Ask your documents anything</h2>
               <p>
                 Upload a PDF, TXT, or Markdown file. Answers stream in real time
-                from Llama 3 via Groq with traceable FAISS source citations.
+                via Groq API with traceable FAISS source citations.
               </p>
             </div>
           )}

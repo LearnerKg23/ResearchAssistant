@@ -1,10 +1,10 @@
 # AI Research Assistant (RAG Platform)
 
-A minimal, easy-to-read full-stack **Retrieval-Augmented Generation (RAG)** platform built with **React.js, FastAPI, Python, LangChain, FAISS, Hugging Face Embeddings, and Llama 3 via Groq API**.
+A minimal, easy-to-read full-stack **Retrieval-Augmented Generation (RAG)** platform built with **React.js, FastAPI, Python, LangChain, FAISS, Hugging Face Embeddings, and Groq API**.
 
 ## Features
 
-- **LangChain + Groq (Llama 3)** — Context-grounded Q&A powered by `ChatGroq` (`llama-3.3-70b-versatile`).
+- **LangChain + Groq API** — Context-grounded Q&A powered by `ChatGroq` (defaults to `openai/gpt-oss-120b` on Groq's free tier; configurable via `GROQ_MODEL`, e.g., to Llama 3 models on Enterprise accounts).
 - **Custom Document Chunking** — Overlapping word-based chunker supporting `.pdf`, `.txt`, and `.md` with PDF page tracking.
 - **Hugging Face Embeddings + FAISS** — Embeds chunks locally with the Hugging Face `sentence-transformers/all-MiniLM-L6-v2` model via `FastEmbedEmbeddings` (ONNX, free, no API billing/token needed, Vercel-friendly) and indexes them in **FAISS** with L2-normalized cosine relevance scoring.
 - **Relevance-Based Retrieval** — Uses `similarity_search_with_relevance_scores` with configurable threshold filtering (`MIN_RELEVANCE_SCORE`).
@@ -39,7 +39,7 @@ ResearchAssistant/
 | `GET` | `/api/documents` | List indexed documents |
 | `POST` | `/api/upload` | Upload, chunk, embed, and index `.pdf`, `.txt`, or `.md` |
 | `DELETE` | `/api/documents/{id}` | Remove a document from FAISS and memory |
-| `POST` | `/api/query` | Retrieve relevant chunks & stream Llama 3 answer via SSE |
+| `POST` | `/api/query` | Retrieve relevant chunks & stream LLM answer via SSE |
 
 ## Local Development
 
