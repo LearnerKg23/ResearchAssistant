@@ -3,6 +3,19 @@ import os
 import tempfile
 from typing import AsyncGenerator
 
+EMBEDDING_MODEL = os.getenv(
+    "HF_EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2"
+)
+EMBEDDING_CACHE_DIR = os.getenv(
+    "FASTEMBED_CACHE_PATH",
+    os.path.join(tempfile.gettempdir(), "fastembed_cache"),
+)
+# Ensure Hugging Face / FastEmbed caches point to writable /tmp on serverless hosts
+os.environ.setdefault("FASTEMBED_CACHE_PATH", EMBEDDING_CACHE_DIR)
+os.environ.setdefault("HF_HOME", EMBEDDING_CACHE_DIR)
+os.environ.setdefault("HF_HUB_CACHE", os.path.join(EMBEDDING_CACHE_DIR, "hub"))
+os.environ.setdefault("XDG_CACHE_HOME", EMBEDDING_CACHE_DIR)
+
 from fastembed import TextEmbedding
 from langchain_community.vectorstores import FAISS
 from langchain_core.documents import Document
@@ -11,14 +24,6 @@ from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_groq import ChatGroq
 from pypdf import PdfReader
-
-EMBEDDING_MODEL = os.getenv(
-    "HF_EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2"
-)
-EMBEDDING_CACHE_DIR = os.getenv(
-    "FASTEMBED_CACHE_PATH",
-    os.path.join(tempfile.gettempdir(), "fastembed_cache"),
-)
 GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
 CHUNK_SIZE = int(os.getenv("CHUNK_SIZE", "250"))
 CHUNK_OVERLAP = int(os.getenv("CHUNK_OVERLAP", "50"))
@@ -50,7 +55,12 @@ class _HuggingFaceONNXEmbeddings(Embeddings):
 
     def __init__(self, model_name: str, cache_dir: str):
         os.makedirs(cache_dir, exist_ok=True)
-        self.model = TextEmbedding(model_name=model_name, cache_dir=cache_dir)
+        os.makedirs(os.path.join(cache_dir, "hub"), exist_ok=True)
+        try:
+            self.model = TextEmbedding(model_name=model_name, cache_dir=cache_dir)
+        except Exception as err:
+            detail = f"{err} | cause={err.__cause__!r} | context={err.__context__!r}"
+            raise RuntimeError(f"Failed to load embedding model '{model_name}': {detail}") from err
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
         return [vec.tolist() for vec in self.model.embed(texts)]
