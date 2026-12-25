@@ -15,6 +15,17 @@ const STARTERS = [
 ];
 
 const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
+const DOCS_STORAGE_KEY = "researchai_docs_v1";
+
+function loadSavedDocs() {
+  try {
+    const raw = localStorage.getItem(DOCS_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
 
 // Safely render **bold**, `code`, and [Source N] / 【Source N】 citations as React elements
 function renderRichText(text) {
@@ -105,7 +116,7 @@ function Icon({ name }) {
 
 export default function App() {
   const [tab, setTab] = useState("ask");
-  const [docs, setDocs] = useState([]);
+  const [docs, setDocs] = useState(loadSavedDocs);
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
   const [uploading, setUploading] = useState(false);
@@ -119,14 +130,18 @@ export default function App() {
   const endRef = useRef(null);
 
   useEffect(() => {
+    try {
+      localStorage.setItem(DOCS_STORAGE_KEY, JSON.stringify(docs));
+    } catch {
+      /* ignore storage quota issues */
+    }
+  }, [docs]);
+
+  useEffect(() => {
     (async () => {
       try {
-        const [hRes, dRes] = await Promise.all([
-          fetch(`${API}/api/health`),
-          fetch(`${API}/api/documents`),
-        ]);
+        const hRes = await fetch(`${API}/api/health`);
         if (hRes.ok) setHealth(await hRes.json());
-        if (dRes.ok) setDocs(await dRes.json());
       } catch {
         /* backend waking up */
       }
@@ -179,17 +194,10 @@ export default function App() {
 
   const handleDelete = async (id) => {
     setError("");
-    try {
-      const res = await fetch(`${API}/api/documents/${id}`, { method: "DELETE" });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.detail || "Failed to delete document");
-      }
-      setDocs((prev) => prev.filter((d) => d.id !== id));
-      setLatestSources((prev) => prev.filter((s) => s.doc_id !== id));
-    } catch (err) {
-      setError(err.message);
-    }
+    setDocs((prev) => prev.filter((d) => d.id !== id));
+    setLatestSources((prev) => prev.filter((s) => s.doc_id !== id));
+    // Best-effort server cleanup (silently ignores 404 on stateless serverless instances)
+    fetch(`${API}/api/documents/${id}`, { method: "DELETE" }).catch(() => {});
   };
 
   const ask = async (rawQuestion) => {
@@ -217,10 +225,11 @@ export default function App() {
       });
 
     try {
+      const allChunks = docs.flatMap((d) => d.chunks || []);
       const res = await fetch(`${API}/api/query`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question }),
+        body: JSON.stringify({ question, chunks: allChunks }),
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));

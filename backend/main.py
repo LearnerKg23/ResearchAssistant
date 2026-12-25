@@ -28,6 +28,7 @@ app.add_middleware(
 
 class QueryRequest(BaseModel):
     question: str
+    chunks: list[dict] | None = None
 
 
 @app.get("/api/health")
@@ -90,7 +91,7 @@ async def query_documents(request: QueryRequest):
 
     async def event_stream() -> AsyncGenerator[str, None]:
         try:
-            async for event in rag.stream_answer(question):
+            async for event in rag.stream_answer(question, chunks=request.chunks):
                 yield f"data: {json.dumps(event)}\n\n"
         except Exception as err:
             yield f"data: {json.dumps({'type': 'error', 'data': str(err)})}\n\n"

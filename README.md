@@ -75,4 +75,4 @@ This repo uses `vercel.json` **Services** to deploy both the React/Vite frontend
 Set this **Environment Variable** in your Vercel Project Settings:
 - `GROQ_API_KEY` — from https://console.groq.com/keys
 
-> **Note:** Embeddings (`sentence-transformers/all-MiniLM-L6-v2`) run locally via ONNX (`fastembed`), so no Hugging Face billing or paid inference token is required. On serverless deployments, the FAISS index is kept in memory per warm instance.
+> **Note:** Embeddings (`sentence-transformers/all-MiniLM-L6-v2`) run locally via ONNX (`fastembed`), so no Hugging Face billing or paid inference token is required. Uploaded document chunks are also synced in browser `localStorage` and indexed into FAISS on demand when querying, so the app works reliably across Vercel serverless cold starts and multiple instances without an external database.

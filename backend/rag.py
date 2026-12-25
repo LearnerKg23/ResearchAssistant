@@ -172,7 +172,22 @@ def index_document(doc_id: str, filename: str, content: bytes) -> dict:
         "chunk_ids": chunk_ids,
     }
     documents[doc_id] = record
-    return {k: v for k, v in record.items() if k != "chunk_ids"}
+    return {
+        "id": doc_id,
+        "filename": filename,
+        "chunk_count": len(lc_docs),
+        # Returned so serverless clients can stay stateless across cold starts / instances
+        "chunks": [
+            {
+                "doc_id": d.metadata["doc_id"],
+                "filename": d.metadata["filename"],
+                "page": d.metadata["page"],
+                "chunk_index": d.metadata["chunk_index"],
+                "content": d.page_content,
+            }
+            for d in lc_docs
+        ],
+    }
 
 
 def delete_document(doc_id: str) -> bool:
@@ -190,12 +205,44 @@ def delete_document(doc_id: str) -> bool:
     return True
 
 
-def retrieve_relevant(query: str, k: int = TOP_K) -> list[dict]:
-    """Run FAISS relevance-based retrieval and return normalized, scored chunks."""
-    if _vector_store is None:
+def retrieve_relevant(
+    query: str, k: int = TOP_K, chunks: list[dict] | None = None
+) -> list[dict]:
+    """Run FAISS relevance-based retrieval.
+
+    If `chunks` is provided, indexes them into a fresh FAISS store for this request
+    so queries succeed reliably across stateless serverless instances.
+    """
+    if chunks is not None:
+        if not chunks:
+            return []
+        lc_docs = [
+            Document(
+                page_content=c["content"],
+                metadata={
+                    "doc_id": c.get("doc_id"),
+                    "filename": c.get("filename", "Document"),
+                    "page": c.get("page"),
+                    "chunk_index": c.get("chunk_index"),
+                },
+            )
+            for c in chunks
+            if c.get("content")
+        ]
+        if not lc_docs:
+            return []
+        store = FAISS.from_documents(
+            lc_docs,
+            get_embeddings(),
+            normalize_L2=True,
+            relevance_score_fn=_cosine_relevance,
+        )
+    elif _vector_store is not None:
+        store = _vector_store
+    else:
         return []
 
-    raw_results = _vector_store.similarity_search_with_relevance_scores(query, k=k)
+    raw_results = store.similarity_search_with_relevance_scores(query, k=k)
     filtered = [item for item in raw_results if item[1] >= MIN_RELEVANCE_SCORE]
     chosen = filtered if filtered else raw_results[:2]
 
@@ -213,9 +260,11 @@ def retrieve_relevant(query: str, k: int = TOP_K) -> list[dict]:
     ]
 
 
-async def stream_answer(question: str) -> AsyncGenerator[dict, None]:
+async def stream_answer(
+    question: str, chunks: list[dict] | None = None
+) -> AsyncGenerator[dict, None]:
     """Async Python generator yielding source citations followed by LLM tokens."""
-    sources = retrieve_relevant(question)
+    sources = retrieve_relevant(question, chunks=chunks)
     yield {"type": "citations", "data": sources}
 
     if not sources:
