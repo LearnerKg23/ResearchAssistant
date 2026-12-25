@@ -43,7 +43,7 @@ input {
   max-width: 1380px;
   min-height: 100vh;
   margin: 0 auto;
-  padding: 20px 24px 24px 18px;
+  padding: 24px 24px 24px 18px;
 }
 
 /* Slim left icon rail */
@@ -276,10 +276,10 @@ input {
 }
 
 .kpi {
-  padding: 18px 22px;
+  padding: 14px 22px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .kpi + .kpi {
@@ -383,8 +383,8 @@ input {
 .chat-card {
   display: flex;
   flex-direction: column;
-  min-height: 480px;
-  max-height: calc(100vh - 250px);
+  min-height: 440px;
+  max-height: calc(100vh - 235px);
 }
 
 .thread {
@@ -500,6 +500,27 @@ input {
   border: 1px solid rgba(98, 108, 145, 0.12);
   color: var(--text);
   border-bottom-left-radius: 6px;
+}
+
+.inline-code {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 0.84em;
+  background: rgba(79, 63, 212, 0.08);
+  color: var(--violet);
+  padding: 1px 6px;
+  border-radius: 6px;
+}
+
+.cite-inline {
+  display: inline-block;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--violet);
+  background: var(--violet-soft);
+  padding: 1px 7px;
+  margin: 0 2px;
+  border-radius: 999px;
+  vertical-align: middle;
 }
 
 .stream-cursor {

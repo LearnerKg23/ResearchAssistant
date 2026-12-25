@@ -14,6 +14,7 @@ import rag
 load_dotenv()
 
 ALLOWED_EXTENSIONS = (".pdf", ".txt", ".md")
+MAX_UPLOAD_BYTES = 4 * 1024 * 1024  # 4 MB (serverless payload limit)
 
 app = FastAPI(title="AI Research Assistant API", version="2.0.0")
 
@@ -60,6 +61,10 @@ async def upload_document(file: UploadFile = File(...)):
     content = await file.read()
     if not content:
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+    if len(content) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413, detail="File too large (max 4 MB per upload)."
+        )
 
     try:
         doc_id = uuid.uuid4().hex[:8]

@@ -100,12 +100,16 @@ def get_llm() -> ChatGroq:
 def extract_pages(content: bytes, filename: str) -> list[tuple[int | None, str]]:
     """Extract (page_number, text) pairs from PDF, TXT, or Markdown files."""
     if filename.lower().endswith(".pdf"):
-        reader = PdfReader(io.BytesIO(content))
-        return [
-            (i + 1, (page.extract_text() or "").strip())
-            for i, page in enumerate(reader.pages)
-        ]
-    return [(None, content.decode("utf-8", errors="ignore").strip())]
+        try:
+            reader = PdfReader(io.BytesIO(content))
+            return [
+                (i + 1, (page.extract_text() or "").strip())
+                for i, page in enumerate(reader.pages)
+            ]
+        except Exception as err:
+            raise ValueError(f"Invalid or corrupted PDF file: {err}") from err
+    # utf-8-sig strips leading UTF-8 BOM (\ufeff) common in Windows text files
+    return [(None, content.decode("utf-8-sig", errors="ignore").strip())]
 
 
 def chunk_text(
@@ -198,6 +202,7 @@ def retrieve_relevant(query: str, k: int = TOP_K) -> list[dict]:
     return [
         {
             "source": i + 1,
+            "doc_id": doc.metadata.get("doc_id"),
             "filename": doc.metadata.get("filename", "Document"),
             "page": doc.metadata.get("page"),
             "chunk_index": doc.metadata.get("chunk_index"),
@@ -233,6 +238,7 @@ async def stream_answer(question: str) -> AsyncGenerator[dict, None]:
 
     chain = PROMPT | get_llm() | StrOutputParser()
     async for token in chain.astream({"context": context, "question": question}):
-        yield {"type": "token", "data": token}
+        if token:
+            yield {"type": "token", "data": token}
 
     yield {"type": "done"}

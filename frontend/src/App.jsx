@@ -14,6 +14,34 @@ const STARTERS = [
   "List the main recommendations with citations",
 ];
 
+const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
+
+// Safely render **bold**, `code`, and [Source N] / 【Source N】 citations as React elements
+function renderRichText(text) {
+  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`|[\[【]Source[\s\u202f]*\d+[\]】])/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith("**") && part.endsWith("**")) {
+      return <strong key={idx}>{part.slice(2, -2)}</strong>;
+    }
+    if (part.startsWith("`") && part.endsWith("`")) {
+      return (
+        <code key={idx} className="inline-code">
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    if (/^[\[【]Source[\s\u202f]*\d+[\]】]$/.test(part)) {
+      const num = part.match(/\d+/)?.[0];
+      return (
+        <span key={idx} className="cite-inline">
+          Source {num}
+        </span>
+      );
+    }
+    return part;
+  });
+}
+
 function Icon({ name }) {
   const paths = {
     grid: (
@@ -121,12 +149,23 @@ export default function App() {
   const handleUpload = async (file) => {
     if (!file) return;
     setError("");
+    if (file.size > MAX_UPLOAD_BYTES) {
+      setError("File is too large (max 4 MB per upload on Vercel).");
+      if (fileRef.current) fileRef.current.value = "";
+      return;
+    }
     setUploading(true);
     try {
       const form = new FormData();
       form.append("file", file);
       const res = await fetch(`${API}/api/upload`, { method: "POST", body: form });
-      const data = await res.json();
+      const raw = await res.text();
+      let data = {};
+      try {
+        data = raw ? JSON.parse(raw) : {};
+      } catch {
+        data = { detail: raw || "Upload failed" };
+      }
       if (!res.ok) throw new Error(data.detail || "Upload failed");
       setDocs((prev) => [...prev, data]);
     } catch (err) {
@@ -142,8 +181,12 @@ export default function App() {
     setError("");
     try {
       const res = await fetch(`${API}/api/documents/${id}`, { method: "DELETE" });
-      if (!res.ok) throw new Error("Failed to delete document");
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.detail || "Failed to delete document");
+      }
       setDocs((prev) => prev.filter((d) => d.id !== id));
+      setLatestSources((prev) => prev.filter((s) => s.doc_id !== id));
     } catch (err) {
       setError(err.message);
     }
@@ -418,7 +461,9 @@ export default function App() {
                           {msg.role === "user" ? "You" : "ResearchAI"}
                         </span>
                         <div className={`bubble ${msg.role}`}>
-                          {msg.content}
+                          {msg.role === "assistant"
+                            ? renderRichText(msg.content)
+                            : msg.content}
                           {msg.role === "assistant" &&
                             streaming &&
                             i === messages.length - 1 && (
