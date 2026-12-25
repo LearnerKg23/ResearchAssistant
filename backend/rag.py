@@ -3,9 +3,10 @@ import os
 import tempfile
 from typing import AsyncGenerator
 
-from langchain_community.embeddings.fastembed import FastEmbedEmbeddings
+from fastembed import TextEmbedding
 from langchain_community.vectorstores import FAISS
 from langchain_core.documents import Document
+from langchain_core.embeddings import Embeddings
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_groq import ChatGroq
@@ -40,8 +41,22 @@ PROMPT = ChatPromptTemplate.from_messages(
 
 # In-memory FAISS index, cached embeddings model, and document registry
 _vector_store: FAISS | None = None
-_embeddings: FastEmbedEmbeddings | None = None
+_embeddings: Embeddings | None = None
 documents: dict[str, dict] = {}
+
+
+class _HuggingFaceONNXEmbeddings(Embeddings):
+    """LangChain Embeddings wrapper running Hugging Face all-MiniLM-L6-v2 via FastEmbed ONNX."""
+
+    def __init__(self, model_name: str, cache_dir: str):
+        os.makedirs(cache_dir, exist_ok=True)
+        self.model = TextEmbedding(model_name=model_name, cache_dir=cache_dir)
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        return [vec.tolist() for vec in self.model.embed(texts)]
+
+    def embed_query(self, text: str) -> list[float]:
+        return next(self.model.embed([text])).tolist()
 
 
 def _cosine_relevance(squared_l2_distance: float) -> float:
@@ -49,12 +64,11 @@ def _cosine_relevance(squared_l2_distance: float) -> float:
     return max(0.0, min(1.0, 1.0 - float(squared_l2_distance) / 2.0))
 
 
-def get_embeddings() -> FastEmbedEmbeddings:
-    """Load the Hugging Face all-MiniLM-L6-v2 ONNX model locally via FastEmbed (free, no billing)."""
+def get_embeddings() -> Embeddings:
+    """Load Hugging Face all-MiniLM-L6-v2 locally via ONNX (free, no billing)."""
     global _embeddings
     if _embeddings is None:
-        os.makedirs(EMBEDDING_CACHE_DIR, exist_ok=True)
-        _embeddings = FastEmbedEmbeddings(
+        _embeddings = _HuggingFaceONNXEmbeddings(
             model_name=EMBEDDING_MODEL,
             cache_dir=EMBEDDING_CACHE_DIR,
         )

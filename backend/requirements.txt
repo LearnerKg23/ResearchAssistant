@@ -7,5 +7,6 @@ langchain-core>=0.3.30
 langchain-community>=0.3.16
 langchain-groq>=0.2.4
 fastembed>=0.4.0
+onnxruntime>=1.19.0
 faiss-cpu>=1.9.0
 numpy>=1.26.0
