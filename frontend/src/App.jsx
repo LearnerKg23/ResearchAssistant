@@ -2,38 +2,121 @@ import { useEffect, useRef, useState } from "react";
 
 const API = import.meta.env.VITE_API_URL || "";
 
+const TABS = [
+  { id: "ask", label: "Ask" },
+  { id: "documents", label: "Documents" },
+  { id: "sources", label: "Sources" },
+];
+
+const STARTERS = [
+  "Summarize the key takeaways from my documents",
+  "What numbers, dates, or targets are mentioned?",
+  "List the main recommendations with citations",
+];
+
+function Icon({ name }) {
+  const paths = {
+    grid: (
+      <>
+        <rect x="3" y="3" width="7" height="7" rx="2" />
+        <rect x="14" y="3" width="7" height="7" rx="2" />
+        <rect x="3" y="14" width="7" height="7" rx="2" />
+        <rect x="14" y="14" width="7" height="7" rx="2" />
+      </>
+    ),
+    chat: (
+      <path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.4 0-2.7-.3-3.9-.9L3 20l1-5A8.5 8.5 0 1 1 21 11.5Z" />
+    ),
+    file: (
+      <>
+        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" />
+        <path d="M14 2v6h6M8 13h8M8 17h5" />
+      </>
+    ),
+    layers: (
+      <>
+        <path d="m12 2 9 5-9 5-9-5 9-5Z" />
+        <path d="m3 12 9 5 9-5M3 17l9 5 9-5" />
+      </>
+    ),
+    upload: (
+      <>
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+        <path d="m17 8-5-5-5 5M12 3v12" />
+      </>
+    ),
+    send: <path d="m22 2-7 20-4-9-9-4 20-7ZM22 2 11 13" />,
+    trash: (
+      <>
+        <path d="M3 6h18M8 6V4h8v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+      </>
+    ),
+    cpu: (
+      <>
+        <rect x="6" y="6" width="12" height="12" rx="2" />
+        <path d="M9 1v5M15 1v5M9 18v5M15 18v5M1 9h5M1 15h5M18 9h5M18 15h5" />
+      </>
+    ),
+  };
+
+  return (
+    <svg
+      width="18"
+      height="18"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      {paths[name]}
+    </svg>
+  );
+}
+
 export default function App() {
+  const [tab, setTab] = useState("ask");
   const [docs, setDocs] = useState([]);
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
   const [uploading, setUploading] = useState(false);
   const [streaming, setStreaming] = useState(false);
+  const [dragging, setDragging] = useState(false);
   const [error, setError] = useState("");
   const [health, setHealth] = useState(null);
+  const [latestSources, setLatestSources] = useState([]);
   const [expanded, setExpanded] = useState({});
   const fileRef = useRef(null);
   const endRef = useRef(null);
 
-  const loadState = async () => {
-    try {
-      const [hRes, dRes] = await Promise.all([
-        fetch(`${API}/api/health`),
-        fetch(`${API}/api/documents`),
-      ]);
-      if (hRes.ok) setHealth(await hRes.json());
-      if (dRes.ok) setDocs(await dRes.json());
-    } catch {
-      /* backend starting up */
-    }
-  };
-
   useEffect(() => {
-    loadState();
+    (async () => {
+      try {
+        const [hRes, dRes] = await Promise.all([
+          fetch(`${API}/api/health`),
+          fetch(`${API}/api/documents`),
+        ]);
+        if (hRes.ok) setHealth(await hRes.json());
+        if (dRes.ok) setDocs(await dRes.json());
+      } catch {
+        /* backend waking up */
+      }
+    })();
   }, []);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
+
+  const totalChunks = docs.reduce((sum, d) => sum + (d.chunk_count || 0), 0);
+  const queryCount = messages.filter((m) => m.role === "user").length;
+  const topScore = latestSources.length
+    ? Math.round(Math.max(...latestSources.map((s) => s.score)) * 100)
+    : null;
+  const modelLabel = health?.llm_model
+    ? health.llm_model.split("/").pop()
+    : "gpt-oss-120b";
 
   const handleUpload = async (file) => {
     if (!file) return;
@@ -50,6 +133,7 @@ export default function App() {
       setError(err.message);
     } finally {
       setUploading(false);
+      setDragging(false);
       if (fileRef.current) fileRef.current.value = "";
     }
   };
@@ -65,11 +149,11 @@ export default function App() {
     }
   };
 
-  const sendQuestion = async (e) => {
-    e.preventDefault();
-    const question = input.trim();
+  const ask = async (rawQuestion) => {
+    const question = rawQuestion.trim();
     if (!question || streaming) return;
 
+    setTab("ask");
     setInput("");
     setError("");
     setStreaming(true);
@@ -116,8 +200,9 @@ export default function App() {
           const event = JSON.parse(raw.slice(6));
           if (event.type === "citations") {
             citations = event.data;
+            setLatestSources(citations);
             updateLast({ citations });
-          } else if (event.type === "token") {
+          } else if (event.type === "token" && event.data) {
             answer += event.data;
             updateLast({ content: answer, citations });
           } else if (event.type === "error") {
@@ -133,150 +218,460 @@ export default function App() {
     }
   };
 
-  const toggleCitation = (key) =>
+  const toggleSource = (key) =>
     setExpanded((prev) => ({ ...prev, [key]: !prev[key] }));
 
   return (
-    <div className="app">
-      <aside className="sidebar">
-        <div className="brand">
-          <div className="brand-dot" />
-          <div>
-            <h1>ResearchAI</h1>
-            <p>RAG Document Assistant</p>
-          </div>
+    <div className="shell">
+      <input
+        ref={fileRef}
+        id="file-upload"
+        name="file-upload"
+        type="file"
+        accept=".pdf,.txt,.md"
+        hidden
+        onChange={(e) => handleUpload(e.target.files?.[0])}
+      />
+
+      {/* Left slim icon rail */}
+      <aside className="rail" aria-label="Workspace navigation">
+        <div className="logo" title="ResearchAI">
+          <span className="logo-mark" />
         </div>
 
-        <button
-          className="upload-box"
-          disabled={uploading}
-          onClick={() => fileRef.current?.click()}
-          onDragOver={(e) => e.preventDefault()}
-          onDrop={(e) => {
-            e.preventDefault();
-            handleUpload(e.dataTransfer.files?.[0]);
-          }}
-        >
-          <input
-            ref={fileRef}
-            type="file"
-            accept=".pdf,.txt,.md"
-            hidden
-            onChange={(e) => handleUpload(e.target.files?.[0])}
-          />
-          <strong>{uploading ? "Indexing..." : "Upload Document"}</strong>
-          <span>Drop or click (.pdf, .txt, .md)</span>
-        </button>
+        <nav className="rail-nav">
+          <button
+            className={`rail-btn ${tab === "ask" ? "active" : ""}`}
+            onClick={() => setTab("ask")}
+            title="Ask documents"
+          >
+            <Icon name="chat" />
+          </button>
+          <button
+            className={`rail-btn ${tab === "documents" ? "active" : ""}`}
+            onClick={() => setTab("documents")}
+            title="Manage documents"
+          >
+            <Icon name="file" />
+          </button>
+          <button
+            className={`rail-btn ${tab === "sources" ? "active" : ""}`}
+            onClick={() => setTab("sources")}
+            title="Inspect sources"
+          >
+            <Icon name="layers" />
+          </button>
+        </nav>
 
-        <div className="doc-section">
-          <h2>Indexed Documents ({docs.length})</h2>
-          {docs.length === 0 ? (
-            <p className="muted">No documents indexed in FAISS yet.</p>
-          ) : (
-            <ul className="doc-list">
-              {docs.map((d) => (
-                <li key={d.id} className="doc-item">
-                  <div>
-                    <div className="doc-name" title={d.filename}>{d.filename}</div>
-                    <div className="doc-meta">{d.chunk_count} chunks</div>
-                  </div>
-                  <button
-                    className="delete-btn"
-                    title="Delete document"
-                    onClick={() => handleDelete(d.id)}
-                  >
-                    ×
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-
-        <div className="stack-info">
-          <span className="pill">LangChain</span>
-          <span className="pill">FAISS</span>
-          <span className="pill">Hugging Face</span>
-          <span className="pill">
-            Groq · {health?.llm_model ? health.llm_model.split("/").pop() : "gpt-oss-120b"}
-          </span>
-          {health && !health.groq_configured && (
-            <p className="warn-text">Missing API key: GROQ_API_KEY</p>
-          )}
+        <div className="rail-foot">
+          <button
+            className="rail-btn"
+            onClick={() => fileRef.current?.click()}
+            disabled={uploading}
+            title="Upload file"
+          >
+            <Icon name="upload" />
+          </button>
         </div>
       </aside>
 
-      <main className="chat">
-        {error && <div className="error-banner">{error}</div>}
+      {/* Main workspace */}
+      <div className="workspace">
+        {/* Top bar */}
+        <header className="topbar">
+          <div className="greeting">
+            <h1>
+              Research<span>AI</span>
+            </h1>
+            <p>
+              {health?.groq_configured
+                ? `Connected · ${modelLabel} & FAISS ready`
+                : health
+                ? "Add GROQ_API_KEY in Vercel to enable answers"
+                : "Connecting to backend..."}
+            </p>
+          </div>
 
-        <div className="messages">
-          {messages.length === 0 && (
-            <div className="empty">
-              <h2>Ask your documents anything</h2>
-              <p>
-                Upload a PDF, TXT, or Markdown file. Answers stream in real time
-                via Groq API with traceable FAISS source citations.
-              </p>
+          <nav className="tabs" aria-label="Main views">
+            {TABS.map((t) => (
+              <button
+                key={t.id}
+                className={`tab-pill ${tab === t.id ? "active" : ""}`}
+                onClick={() => setTab(t.id)}
+              >
+                {t.label}
+              </button>
+            ))}
+          </nav>
+
+          <div className="top-actions">
+            <button
+              className="circle-action"
+              onClick={() => fileRef.current?.click()}
+              disabled={uploading}
+              title="Upload document"
+            >
+              <Icon name="upload" />
+            </button>
+            <div className="status-badge" title={`Embedding: ${health?.embedding_model || "all-MiniLM-L6-v2"}`}>
+              <span className={`dot ${health?.groq_configured ? "ok" : "warn"}`} />
+              <span>{uploading ? "Indexing..." : health?.groq_configured ? "Live" : "Setup"}</span>
             </div>
-          )}
+          </div>
+        </header>
 
-          {messages.map((msg, i) => (
-            <div key={i} className={`msg ${msg.role}`}>
-              <div className="msg-label">
-                {msg.role === "user" ? "You" : "ResearchAI"}
-              </div>
-              <div className="msg-body">
-                {msg.content}
-                {msg.role === "assistant" && streaming && i === messages.length - 1 && (
-                  <span className="cursor" />
-                )}
-              </div>
+        {error && (
+          <div className="alert-bar">
+            <span>{error}</span>
+            <button onClick={() => setError("")}>Dismiss</button>
+          </div>
+        )}
 
-              {msg.citations?.length > 0 && (
-                <div className="citations">
-                  {msg.citations.map((c) => {
-                    const key = `${i}-${c.source}`;
-                    const open = !!expanded[key];
-                    return (
-                      <div
-                        key={key}
-                        className="citation-card"
-                        onClick={() => toggleCitation(key)}
-                      >
-                        <div className="citation-head">
-                          <span className="citation-tag">Source {c.source}</span>
-                          <span className="citation-file">
-                            {c.filename}
-                            {c.page ? ` · p.${c.page}` : ""}
-                          </span>
-                          <span className="citation-score">
-                            {Math.round(c.score * 100)}% match
+        {/* KPI summary strip */}
+        <section className="kpi-strip" aria-label="Workspace metrics">
+          <div className="kpi">
+            <span className="kpi-label">
+              <Icon name="file" /> Indexed documents
+            </span>
+            <div className="kpi-row">
+              <strong>{docs.length}</strong>
+              <span className="kpi-note positive">FAISS active</span>
+            </div>
+          </div>
+          <div className="kpi">
+            <span className="kpi-label">
+              <Icon name="grid" /> Vector chunks
+            </span>
+            <div className="kpi-row">
+              <strong>{totalChunks}</strong>
+              <span className="kpi-note">250-word window</span>
+            </div>
+          </div>
+          <div className="kpi">
+            <span className="kpi-label">
+              <Icon name="chat" /> Questions asked
+            </span>
+            <div className="kpi-row">
+              <strong>{queryCount}</strong>
+              <span className="kpi-note">this session</span>
+            </div>
+          </div>
+          <div className="kpi">
+            <span className="kpi-label">
+              <Icon name="cpu" /> Top relevance
+            </span>
+            <div className="kpi-row">
+              <strong>{topScore !== null ? `${topScore}%` : "—"}</strong>
+              <span className="kpi-note positive">
+                {topScore !== null ? "cosine match" : "ask to score"}
+              </span>
+            </div>
+          </div>
+        </section>
+
+        {/* Two-column content grid */}
+        <div className="content-grid">
+          <main className="primary-col">
+            {tab === "ask" && (
+              <section className="card chat-card">
+                <div className="card-head">
+                  <h2>Research Assistant</h2>
+                  <span className="chip-soft">
+                    LangChain · Groq · {modelLabel}
+                  </span>
+                </div>
+
+                <div className="thread">
+                  {messages.length === 0 ? (
+                    <div className="welcome">
+                      <h3>Ask grounded questions across your files</h3>
+                      <p>
+                        Upload a PDF, TXT, or Markdown file. Responses stream in
+                        real time with traceable source citations from FAISS.
+                      </p>
+                      <div className="starter-row">
+                        {docs.length === 0 ? (
+                          <button
+                            className="btn-primary"
+                            onClick={() => fileRef.current?.click()}
+                            disabled={uploading}
+                          >
+                            {uploading ? "Indexing file..." : "Upload your first document"}
+                          </button>
+                        ) : (
+                          STARTERS.map((s) => (
+                            <button
+                              key={s}
+                              className="starter-pill"
+                              onClick={() => ask(s)}
+                            >
+                              {s}
+                            </button>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    messages.map((msg, i) => (
+                      <div key={i} className={`bubble-wrap ${msg.role}`}>
+                        <span className="bubble-role">
+                          {msg.role === "user" ? "You" : "ResearchAI"}
+                        </span>
+                        <div className={`bubble ${msg.role}`}>
+                          {msg.content}
+                          {msg.role === "assistant" &&
+                            streaming &&
+                            i === messages.length - 1 && (
+                              <span className="stream-cursor" />
+                            )}
+                        </div>
+                        {msg.citations?.length > 0 && (
+                          <div className="inline-sources">
+                            {msg.citations.map((c) => {
+                              const key = `${i}-${c.source}`;
+                              const open = !!expanded[key];
+                              return (
+                                <button
+                                  key={key}
+                                  type="button"
+                                  className={`source-chip ${open ? "open" : ""}`}
+                                  onClick={() => toggleSource(key)}
+                                >
+                                  <div className="source-chip-head">
+                                    <strong>Source {c.source}</strong>
+                                    <span>
+                                      {c.filename}
+                                      {c.page ? ` p.${c.page}` : ""}
+                                    </span>
+                                    <em>{Math.round(c.score * 100)}%</em>
+                                  </div>
+                                  {open && <p>{c.content}</p>}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    ))
+                  )}
+                  <div ref={endRef} />
+                </div>
+
+                <form
+                  className="composer"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    ask(input);
+                  }}
+                >
+                  <input
+                    id="question-input"
+                    name="question"
+                    type="text"
+                    value={input}
+                    onChange={(e) => setInput(e.target.value)}
+                    placeholder="Ask anything about your indexed documents..."
+                    disabled={streaming}
+                  />
+                  <button
+                    type="submit"
+                    className="send-circle"
+                    disabled={streaming || !input.trim()}
+                    title="Send question"
+                  >
+                    <Icon name="send" />
+                  </button>
+                </form>
+              </section>
+            )}
+
+            {tab === "documents" && (
+              <>
+                <section
+                  className={`card drop-card ${dragging ? "drag" : ""}`}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setDragging(true);
+                  }}
+                  onDragLeave={() => setDragging(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    handleUpload(e.dataTransfer.files?.[0]);
+                  }}
+                >
+                  <div>
+                    <h3>Add research material</h3>
+                    <p>
+                      Drop a <strong>.pdf</strong>, <strong>.txt</strong>, or{" "}
+                      <strong>.md</strong> file to chunk, embed with
+                      all-MiniLM-L6-v2, and index into FAISS.
+                    </p>
+                  </div>
+                  <button
+                    className="btn-primary"
+                    onClick={() => fileRef.current?.click()}
+                    disabled={uploading}
+                  >
+                    {uploading ? "Indexing..." : "Choose file"}
+                  </button>
+                </section>
+
+                <section className="card table-card">
+                  <div className="card-head">
+                    <h2>Documents</h2>
+                    <span className="muted-sm">{docs.length} indexed</span>
+                  </div>
+                  {docs.length === 0 ? (
+                    <p className="empty-inline">
+                      No documents uploaded yet. Choose a file above to get started.
+                    </p>
+                  ) : (
+                    <table className="doc-table">
+                      <thead>
+                        <tr>
+                          <th>Document</th>
+                          <th>ID</th>
+                          <th>Chunks</th>
+                          <th>Action</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {docs.map((d) => (
+                          <tr key={d.id}>
+                            <td className="td-name">
+                              <span className="file-avatar">
+                                {d.filename.split(".").pop()?.toUpperCase()}
+                              </span>
+                              <span title={d.filename}>{d.filename}</span>
+                            </td>
+                            <td className="td-id">#{d.id}</td>
+                            <td>{d.chunk_count} chunks</td>
+                            <td>
+                              <button
+                                className="btn-ghost-danger"
+                                onClick={() => handleDelete(d.id)}
+                                title="Remove from FAISS"
+                              >
+                                <Icon name="trash" /> Remove
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </section>
+              </>
+            )}
+
+            {tab === "sources" && (
+              <section className="card sources-card">
+                <div className="card-head">
+                  <h2>Retrieved Context</h2>
+                  <span className="muted-sm">
+                    {latestSources.length} passages from last query
+                  </span>
+                </div>
+                {latestSources.length === 0 ? (
+                  <p className="empty-inline">
+                    Ask a question on the Ask tab to inspect the exact FAISS
+                    chunks retrieved for that answer.
+                  </p>
+                ) : (
+                  <div className="source-full-list">
+                    {latestSources.map((s) => (
+                      <article key={s.source} className="source-full">
+                        <div className="source-full-head">
+                          <span className="pill-violet">Source {s.source}</span>
+                          <strong>
+                            {s.filename}
+                            {s.page ? ` · Page ${s.page}` : ""}
+                          </strong>
+                          <span className="match-pill">
+                            {Math.round(s.score * 100)}% match
                           </span>
                         </div>
-                        <p className={open ? "" : "clamped"}>{c.content}</p>
-                      </div>
+                        <p>{s.content}</p>
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
+          </main>
+
+          {/* Right insight column */}
+          <aside className="side-col">
+            <section className="card insight-card">
+              <div className="card-head">
+                <h2>Source Relevance</h2>
+              </div>
+              {latestSources.length === 0 ? (
+                <p className="side-empty">
+                  Similarity bars appear here after you ask your first question.
+                </p>
+              ) : (
+                <ul className="bar-list">
+                  {latestSources.map((s) => {
+                    const pct = Math.round(s.score * 100);
+                    return (
+                      <li key={s.source}>
+                        <div className="bar-label">
+                          <span className="bar-badge">S{s.source}</span>
+                          <span className="bar-name" title={s.filename}>
+                            {s.filename}
+                          </span>
+                          <strong>{pct}%</strong>
+                        </div>
+                        <div className="bar-track">
+                          <div className="bar-fill" style={{ width: `${pct}%` }} />
+                        </div>
+                      </li>
                     );
                   })}
-                </div>
+                </ul>
               )}
-            </div>
-          ))}
-          <div ref={endRef} />
-        </div>
+            </section>
 
-        <form className="composer" onSubmit={sendQuestion}>
-          <input
-            type="text"
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder="Ask a question about your uploaded documents..."
-            disabled={streaming}
-          />
-          <button type="submit" disabled={streaming || !input.trim()}>
-            {streaming ? "Streaming..." : "Send"}
-          </button>
-        </form>
-      </main>
+            <section className="card recent-card">
+              <div className="card-head">
+                <h2>Indexed Files</h2>
+              </div>
+              {docs.length === 0 ? (
+                <p className="side-empty">
+                  Upload a PDF, TXT, or MD file to start searching.
+                </p>
+              ) : (
+                <ul className="recent-list">
+                  {docs.slice(-4).reverse().map((d) => (
+                    <li key={d.id}>
+                      <span className="ext-circle">
+                        {d.filename.split(".").pop()?.toUpperCase().slice(0, 3)}
+                      </span>
+                      <div className="recent-info">
+                        <strong title={d.filename}>{d.filename}</strong>
+                        <button
+                          className="link-btn"
+                          onClick={() => setTab("documents")}
+                        >
+                          {d.chunk_count} chunks · View
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <button
+                className="btn-soft-full"
+                onClick={() => fileRef.current?.click()}
+                disabled={uploading}
+              >
+                {uploading ? "Indexing..." : "+ Upload document"}
+              </button>
+            </section>
+          </aside>
+        </div>
+      </div>
     </div>
   );
 }
