@@ -198,12 +198,8 @@ export default function App() {
           <span className="pill">FAISS</span>
           <span className="pill">Hugging Face</span>
           <span className="pill">Groq · Llama 3</span>
-          {health && (!health.groq_configured || !health.hf_configured) && (
-            <p className="warn-text">
-              Missing API keys:{" "}
-              {!health.groq_configured && "GROQ_API_KEY "}
-              {!health.hf_configured && "HUGGINGFACEHUB_API_TOKEN"}
-            </p>
+          {health && !health.groq_configured && (
+            <p className="warn-text">Missing API key: GROQ_API_KEY</p>
           )}
         </div>
       </aside>

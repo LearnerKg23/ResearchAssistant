@@ -6,7 +6,7 @@ A minimal, easy-to-read full-stack **Retrieval-Augmented Generation (RAG)** plat
 
 - **LangChain + Groq (Llama 3)** — Context-grounded Q&A powered by `ChatGroq` (`llama-3.3-70b-versatile`).
 - **Custom Document Chunking** — Overlapping word-based chunker supporting `.pdf`, `.txt`, and `.md` with PDF page tracking.
-- **Hugging Face Embeddings + FAISS** — Embeds chunks with `sentence-transformers/all-MiniLM-L6-v2` via `HuggingFaceEndpointEmbeddings` (lightweight, Vercel-friendly) and indexes them in **FAISS** with L2-normalized cosine relevance scoring.
+- **Hugging Face Embeddings + FAISS** — Embeds chunks locally with the Hugging Face `sentence-transformers/all-MiniLM-L6-v2` model via `FastEmbedEmbeddings` (ONNX, free, no API billing/token needed, Vercel-friendly) and indexes them in **FAISS** with L2-normalized cosine relevance scoring.
 - **Relevance-Based Retrieval** — Uses `similarity_search_with_relevance_scores` with configurable threshold filtering (`MIN_RELEVANCE_SCORE`).
 - **Async Streaming & Source Citations** — Python async generators stream Server-Sent Events (SSE) with real-time tokens and clickable `[Source N]` citations tracing answers back to retrieved chunks.
 
@@ -44,11 +44,10 @@ ResearchAssistant/
 ## Local Development
 
 ### 1. Environment Variables
-Copy `.env.example` to `backend/.env` and add your keys:
+Copy `.env.example` to `backend/.env` and add your Groq API key:
 
 ```env
 GROQ_API_KEY=gsk_...
-HUGGINGFACEHUB_API_TOKEN=hf_...
 ```
 
 ### 2. Backend
@@ -73,8 +72,7 @@ Open http://localhost:5173
 
 This repo uses `vercel.json` **Services** to deploy both the React/Vite frontend and the FastAPI backend as a single Vercel project.
 
-Set these **Environment Variables** in your Vercel Project Settings:
+Set this **Environment Variable** in your Vercel Project Settings:
 - `GROQ_API_KEY` — from https://console.groq.com/keys
-- `HUGGINGFACEHUB_API_TOKEN` — from https://huggingface.co/settings/tokens (with **Inference Providers** permission)
 
-> **Note:** On serverless deployments, the FAISS index is kept in memory per warm instance (documents are not persisted across cold starts/redeploys).
+> **Note:** Embeddings (`sentence-transformers/all-MiniLM-L6-v2`) run locally via ONNX (`fastembed`), so no Hugging Face billing or paid inference token is required. On serverless deployments, the FAISS index is kept in memory per warm instance.

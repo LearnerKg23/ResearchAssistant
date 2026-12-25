@@ -1,17 +1,22 @@
 import io
 import os
+import tempfile
 from typing import AsyncGenerator
 
+from langchain_community.embeddings.fastembed import FastEmbedEmbeddings
 from langchain_community.vectorstores import FAISS
 from langchain_core.documents import Document
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_groq import ChatGroq
-from langchain_huggingface import HuggingFaceEndpointEmbeddings
 from pypdf import PdfReader
 
 EMBEDDING_MODEL = os.getenv(
     "HF_EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2"
+)
+EMBEDDING_CACHE_DIR = os.getenv(
+    "FASTEMBED_CACHE_PATH",
+    os.path.join(tempfile.gettempdir(), "fastembed_cache"),
 )
 GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
 CHUNK_SIZE = int(os.getenv("CHUNK_SIZE", "250"))
@@ -33,8 +38,9 @@ PROMPT = ChatPromptTemplate.from_messages(
     ]
 )
 
-# In-memory FAISS index and document registry (serverless-safe on Vercel)
+# In-memory FAISS index, cached embeddings model, and document registry
 _vector_store: FAISS | None = None
+_embeddings: FastEmbedEmbeddings | None = None
 documents: dict[str, dict] = {}
 
 
@@ -43,16 +49,16 @@ def _cosine_relevance(squared_l2_distance: float) -> float:
     return max(0.0, min(1.0, 1.0 - float(squared_l2_distance) / 2.0))
 
 
-def get_embeddings() -> HuggingFaceEndpointEmbeddings:
-    token = os.getenv("HUGGINGFACEHUB_API_TOKEN") or os.getenv("HF_TOKEN")
-    if not token:
-        raise ValueError("Missing HUGGINGFACEHUB_API_TOKEN environment variable.")
-    return HuggingFaceEndpointEmbeddings(
-        model=EMBEDDING_MODEL,
-        task="feature-extraction",
-        provider="hf-inference",
-        huggingfacehub_api_token=token,
-    )
+def get_embeddings() -> FastEmbedEmbeddings:
+    """Load the Hugging Face all-MiniLM-L6-v2 ONNX model locally via FastEmbed (free, no billing)."""
+    global _embeddings
+    if _embeddings is None:
+        os.makedirs(EMBEDDING_CACHE_DIR, exist_ok=True)
+        _embeddings = FastEmbedEmbeddings(
+            model_name=EMBEDDING_MODEL,
+            cache_dir=EMBEDDING_CACHE_DIR,
+        )
+    return _embeddings
 
 
 def get_llm() -> ChatGroq:

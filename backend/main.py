@@ -35,10 +35,8 @@ def health():
         "status": "ok",
         "llm_model": rag.GROQ_MODEL,
         "embedding_model": rag.EMBEDDING_MODEL,
+        "embedding_runtime": "fastembed-onnx (local, free)",
         "groq_configured": bool(os.getenv("GROQ_API_KEY")),
-        "hf_configured": bool(
-            os.getenv("HUGGINGFACEHUB_API_TOKEN") or os.getenv("HF_TOKEN")
-        ),
         "document_count": len(rag.documents),
     }
 
