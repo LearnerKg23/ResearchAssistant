@@ -1,0 +1,208 @@
+import io
+import os
+from typing import AsyncGenerator
+
+from langchain_community.vectorstores import FAISS
+from langchain_core.documents import Document
+from langchain_core.output_parsers import StrOutputParser
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_groq import ChatGroq
+from langchain_huggingface import HuggingFaceEndpointEmbeddings
+from pypdf import PdfReader
+
+EMBEDDING_MODEL = os.getenv(
+    "HF_EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2"
+)
+GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+CHUNK_SIZE = int(os.getenv("CHUNK_SIZE", "250"))
+CHUNK_OVERLAP = int(os.getenv("CHUNK_OVERLAP", "50"))
+TOP_K = int(os.getenv("RETRIEVAL_TOP_K", "4"))
+MIN_RELEVANCE_SCORE = float(os.getenv("MIN_RELEVANCE_SCORE", "0.15"))
+
+PROMPT = ChatPromptTemplate.from_messages(
+    [
+        (
+            "system",
+            "You are an AI Research Assistant. Answer using ONLY the provided context.\n"
+            "Rules:\n"
+            "1. Cite supporting chunks inline using [Source N] notation.\n"
+            "2. If the context does not contain the answer, clearly say so.\n"
+            "3. Keep answers accurate, concise, and well-structured.",
+        ),
+        ("human", "Context:\n{context}\n\nQuestion: {question}"),
+    ]
+)
+
+# In-memory FAISS index and document registry (serverless-safe on Vercel)
+_vector_store: FAISS | None = None
+documents: dict[str, dict] = {}
+
+
+def _cosine_relevance(squared_l2_distance: float) -> float:
+    """Convert squared L2 distance on unit-normalized vectors to [0, 1] similarity."""
+    return max(0.0, min(1.0, 1.0 - float(squared_l2_distance) / 2.0))
+
+
+def get_embeddings() -> HuggingFaceEndpointEmbeddings:
+    token = os.getenv("HUGGINGFACEHUB_API_TOKEN") or os.getenv("HF_TOKEN")
+    if not token:
+        raise ValueError("Missing HUGGINGFACEHUB_API_TOKEN environment variable.")
+    return HuggingFaceEndpointEmbeddings(
+        model=EMBEDDING_MODEL,
+        task="feature-extraction",
+        provider="hf-inference",
+        huggingfacehub_api_token=token,
+    )
+
+
+def get_llm() -> ChatGroq:
+    api_key = os.getenv("GROQ_API_KEY")
+    if not api_key:
+        raise ValueError("Missing GROQ_API_KEY environment variable.")
+    return ChatGroq(
+        model=GROQ_MODEL,
+        api_key=api_key,
+        temperature=0.2,
+        streaming=True,
+    )
+
+
+def extract_pages(content: bytes, filename: str) -> list[tuple[int | None, str]]:
+    """Extract (page_number, text) pairs from PDF, TXT, or Markdown files."""
+    if filename.lower().endswith(".pdf"):
+        reader = PdfReader(io.BytesIO(content))
+        return [
+            (i + 1, (page.extract_text() or "").strip())
+            for i, page in enumerate(reader.pages)
+        ]
+    return [(None, content.decode("utf-8", errors="ignore").strip())]
+
+
+def chunk_text(
+    text: str, chunk_size: int = CHUNK_SIZE, overlap: int = CHUNK_OVERLAP
+) -> list[str]:
+    """Custom overlapping word-based chunker."""
+    words = text.split()
+    if not words:
+        return []
+    step = max(1, chunk_size - overlap)
+    return [
+        " ".join(words[start : start + chunk_size])
+        for start in range(0, len(words), step)
+    ]
+
+
+def index_document(doc_id: str, filename: str, content: bytes) -> dict:
+    """Chunk, embed with Hugging Face, and store a document in FAISS."""
+    global _vector_store
+
+    lc_docs: list[Document] = []
+    chunk_ids: list[str] = []
+
+    for page_num, page_text in extract_pages(content, filename):
+        for chunk in chunk_text(page_text):
+            chunk_idx = len(lc_docs)
+            chunk_id = f"{doc_id}_{chunk_idx}"
+            chunk_ids.append(chunk_id)
+            lc_docs.append(
+                Document(
+                    page_content=chunk,
+                    metadata={
+                        "doc_id": doc_id,
+                        "filename": filename,
+                        "page": page_num,
+                        "chunk_index": chunk_idx + 1,
+                    },
+                )
+            )
+
+    if not lc_docs:
+        raise ValueError("No readable text found in the uploaded file.")
+
+    embeddings = get_embeddings()
+    if _vector_store is None:
+        _vector_store = FAISS.from_documents(
+            lc_docs,
+            embeddings,
+            ids=chunk_ids,
+            normalize_L2=True,
+            relevance_score_fn=_cosine_relevance,
+        )
+    else:
+        _vector_store.add_documents(lc_docs, ids=chunk_ids)
+
+    record = {
+        "id": doc_id,
+        "filename": filename,
+        "chunk_count": len(lc_docs),
+        "chunk_ids": chunk_ids,
+    }
+    documents[doc_id] = record
+    return {k: v for k, v in record.items() if k != "chunk_ids"}
+
+
+def delete_document(doc_id: str) -> bool:
+    """Remove a document's vectors from FAISS and its metadata from memory."""
+    global _vector_store
+    record = documents.pop(doc_id, None)
+    if not record:
+        return False
+
+    if _vector_store is not None:
+        if not documents:
+            _vector_store = None
+        else:
+            _vector_store.delete(ids=record["chunk_ids"])
+    return True
+
+
+def retrieve_relevant(query: str, k: int = TOP_K) -> list[dict]:
+    """Run FAISS relevance-based retrieval and return normalized, scored chunks."""
+    if _vector_store is None:
+        return []
+
+    raw_results = _vector_store.similarity_search_with_relevance_scores(query, k=k)
+    filtered = [item for item in raw_results if item[1] >= MIN_RELEVANCE_SCORE]
+    chosen = filtered if filtered else raw_results[:2]
+
+    return [
+        {
+            "source": i + 1,
+            "filename": doc.metadata.get("filename", "Document"),
+            "page": doc.metadata.get("page"),
+            "chunk_index": doc.metadata.get("chunk_index"),
+            "score": round(float(score), 4),
+            "content": doc.page_content,
+        }
+        for i, (doc, score) in enumerate(chosen)
+    ]
+
+
+async def stream_answer(question: str) -> AsyncGenerator[dict, None]:
+    """Async Python generator yielding source citations followed by LLM tokens."""
+    sources = retrieve_relevant(question)
+    yield {"type": "citations", "data": sources}
+
+    if not sources:
+        yield {
+            "type": "token",
+            "data": "Please upload a PDF, TXT, or Markdown document first so I can answer with cited sources.",
+        }
+        yield {"type": "done"}
+        return
+
+    context = "\n\n".join(
+        "[Source {} | {}{}]: {}".format(
+            s["source"],
+            s["filename"],
+            f" p.{s['page']}" if s["page"] else "",
+            s["content"],
+        )
+        for s in sources
+    )
+
+    chain = PROMPT | get_llm() | StrOutputParser()
+    async for token in chain.astream({"context": context, "question": question}):
+        yield {"type": "token", "data": token}
+
+    yield {"type": "done"}
